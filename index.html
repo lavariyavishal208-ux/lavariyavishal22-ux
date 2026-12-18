@@ -1,0 +1,414 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>NEONVERSE 3D Gaming</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:white;font-family:Arial;text-align:center}
+header{padding:15px;background:#17263d;border-bottom:2px solid #36d9ff}
+h1{margin:3px;color:#4be5ff;letter-spacing:3px}
+#menu{padding:12px}
+#games{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;max-width:850px;margin:auto}
+.tile{background:#202f46;border:1px solid #42617e;border-radius:14px;padding:16px 5px;cursor:pointer}
+.tile:active{background:#23618a}
+.tile span{font-size:32px}
+.tile b{display:block;margin:8px 0}
+#screen{display:none}
+#hud{display:flex;justify-content:space-around;align-items:center;flex-wrap:wrap;background:#17263d;padding:8px}
+#gameArea{height:62vh;min-height:330px;width:100%;touch-action:none}
+#gameArea canvas{display:block}
+#controls{display:flex;justify-content:center;align-items:center;gap:12px;padding:12px;flex-wrap:wrap}
+button{border:0;border-radius:12px;background:#087fa9;color:white;padding:15px 20px;font-size:17px;font-weight:bold}
+button:active{background:#15bde9}
+#hint{color:#a8d9ed;font-size:13px;padding:5px}
+</style>
+</head>
+<body>
+<header>
+<h1>NEONVERSE</h1>
+<p>3D GAMING WORLD</p>
+</header>
+
+<div id="menu">
+<h2>SELECT YOUR GAME</h2>
+<div id="games"></div>
+</div>
+
+<div id="screen">
+<div id="hud">
+<b id="title">GAME</b>
+<b>Score: <span id="score">0</span></b>
+<b id="status">READY</b>
+</div>
+<div id="gameArea"></div>
+<div id="hint">Use buttons or keyboard arrows. ACTION to play.</div>
+<div id="controls">
+<button id="left">⬅ LEFT</button>
+<button id="action">ACTION</button>
+<button id="right">RIGHT ➡</button>
+</div>
+<div id="controls">
+<button onclick="restart()">🔄 RESTART</button>
+<button onclick="home()">🏠 HOME</button>
+</div>
+</div>
+
+<script type="module">
+import * as THREE from
+'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const names=[
+["🏎️","3D Car Racing"],["🏍️","Bike Racing"],
+["🐍","3D Snake"],["🚀","Space Shooter"],
+["🏃","Endless Runner"],["⚽","Football Challenge"],
+["🏏","Cricket Champion"],["🧱","Block Builder"],
+["💎","Gem Collector"],["🚙","Hill Climb"],
+["❄️","Snow Adventure"],["🌋","Lava Escape"],
+["🌌","Galaxy Shooter"],["🏜️","Desert Runner"],
+["🏆","Ultimate Challenge"]
+];
+
+const grid=document.querySelector("#games");
+names.forEach((g,i)=>{
+ const d=document.createElement("div");
+ d.className="tile";
+ d.innerHTML=`<span>${g[0]}</span><b>${i+1}. ${g[1]}</b><small>▶ PLAY</small>`;
+ d.onclick=()=>start(i);
+ grid.appendChild(d);
+});
+
+let scene,camera,renderer,player,clock;
+let mode=0,score=0,running=false,frame=0;
+let objects=[],bullets=[],snake=[];
+let lane=0,jumpY=0,jumpV=0;
+let playerX=0,actionCooldown=0;
+let ball=null, target=null, gameOver=false;
+const area=document.querySelector("#gameArea");
+const $=id=>document.getElementById(id);
+
+const colors=[
+0x1878c8,0x27a8a8,0x39c85a,0x241c82,0x37a7e0,
+0x138b58,0x8b4513,0x8d9aaa,0xd5ad16,0x76532d,
+0xcceeff,0x6b3423,0x3526a8,0xd7a04c,0x24a6e0
+];
+
+function box(w,h,d,color,x,y,z){
+ const m=new THREE.Mesh(
+  new THREE.BoxGeometry(w,h,d),
+  new THREE.MeshStandardMaterial({color,roughness:.55})
+ );
+ m.position.set(x,y,z);
+ m.castShadow=true;
+ scene.add(m);
+ return m;
+}
+
+function sphere(r,color,x,y,z){
+ const m=new THREE.Mesh(
+  new THREE.SphereGeometry(r,20,16),
+  new THREE.MeshStandardMaterial({color,metalness:.25,roughness:.3})
+ );
+ m.position.set(x,y,z);
+ scene.add(m);
+ return m;
+}
+
+function start(n){
+ mode=n;
+ $("menu").style.display="none";
+ $("screen").style.display="block";
+ setup();
+}
+
+function setup(){
+ running=false;
+ if(renderer){renderer.dispose();area.innerHTML=""}
+ scene=new THREE.Scene();
+ scene.background=new THREE.Color(colors[mode]);
+ scene.fog=new THREE.Fog(colors[mode],18,65);
+ camera=new THREE.PerspectiveCamera(65,area.clientWidth/area.clientHeight,.1,150);
+ camera.position.set(0,6,11);
+ camera.lookAt(0,1,0);
+ renderer=new THREE.WebGLRenderer({antialias:true});
+ renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+ renderer.setSize(area.clientWidth,area.clientHeight);
+ renderer.shadowMap.enabled=true;
+ area.appendChild(renderer.domElement);
+
+ scene.add(new THREE.HemisphereLight(0xffffff,0x43506b,2));
+ const sun=new THREE.DirectionalLight(0xffffff,2.3);
+ sun.position.set(-5,12,8);
+ sun.castShadow=true;
+ scene.add(sun);
+
+ const ground=box(14,.5,120,mode===10?0xddeeff:
+  mode===11?0x52251c:mode===13?0xc99a51:0x343c4b,0,-.35,-35);
+ ground.receiveShadow=true;
+
+ for(let x=-1;x<=1;x++){
+  box(.06,.02,120,0xffffff,x*3,-.08,-35);
+ }
+
+ player=box(mode===0||mode===1||mode===9?1.4:1,1.2,1,
+  mode===0?0xff3333:mode===1?0x22ccff:0xffd333,0,.65,3);
+ if(mode===0||mode===1||mode===9){
+  box(.5,.3,1.6,0x111111,0,.3,3);
+ }
+ playerX=0;lane=0;jumpY=0;jumpV=0;
+ score=0;frame=0;objects=[];bullets=[];snake=[];
+ actionCooldown=0;gameOver=false;
+ ball=null;target=null;
+
+ if(mode===2){
+  snake=[player];
+  for(let i=1;i<4;i++)snake.push(box(.7,.7,.7,0x35e96c,0,.4,3+i));
+  spawnSpecial();
+ }
+ if(mode===5){
+  player.position.set(0,.6,7);
+  target=sphere(.65,0xffdd33,0,1,-18);
+  box(8,.3,.5,0xffffff,0,.2,-18);
+  camera.position.set(0,9,16);camera.lookAt(0,0,-7);
+ }
+ if(mode===6){
+  player.position.set(0,.7,6);
+  camera.position.set(0,8,15);camera.lookAt(0,0,-7);
+  spawnBall();
+ }
+ if(mode===7){
+  player.position.set(0,.7,5);
+  camera.position.set(8,9,12);camera.lookAt(0,0,0);
+  for(let x=-3;x<=3;x+=2)
+   for(let z=-3;z<=3;z+=2)
+    box(1,.3,1,0x536b86,x,0,z);
+ }
+ if(mode===3||mode===12){
+  camera.position.set(0,7,13);camera.lookAt(0,0,0);
+ }
+ $("title").textContent=names[mode][1];
+ $("score").textContent="0";
+ $("status").textContent="PLAYING";
+ running=true;
+ clock=new THREE.Clock();
+ animate();
+}
+
+function spawnSpecial(){
+ const o=sphere(.45,0xffdf20,
+  (Math.floor(Math.random()*3)-1)*3,.7,-18);
+ o.userData.type="food";objects.push(o);
+}
+
+function spawnBall(){
+ ball=sphere(.38,0xffaa33,0,1,-20);
+ ball.userData.type="ball";
+ objects.push(ball);
+}
+
+function spawnObstacle(){
+ let x=(Math.floor(Math.random()*3)-1)*3;
+ let color=mode===10?0xffffff:mode===11?0xff3a18:
+  mode===13?0xc28a4a:0xe64b3d;
+ const o=box(1.35,1.5,1.2,color,x,.75,-35);
+ o.userData.type="obstacle";
+ objects.push(o);
+}
+
+function spawnEnemy(){
+ const o=box(1,1,1,0xff4747,
+  (Math.random()-.5)*7,1,-30);
+ o.userData.type="enemy";objects.push(o);
+}
+
+function move(d){
+ if(!running)return;
+ if(mode===2){
+  lane=Math.max(-1,Math.min(1,lane+d));
+ }else{
+  lane=Math.max(-1,Math.min(1,lane+d));
+ }
+}
+
+function act(){
+ if(!running)return;
+ if(mode===3||mode===12){
+  const b=sphere(.18,0x4fffff,player.position.x,1,2);
+  b.userData.type="bullet";bullets.push(b);
+ }else if(mode===4||mode===10||mode===11||mode===13||mode===14){
+  if(jumpY===0){jumpV=.28;}
+ }else if(mode===5){
+  if(!ball){
+   ball=sphere(.35,0xffffff,player.position.x,.8,5);
+   ball.userData.type="football";
+   objects.push(ball);
+  }else{
+   ball.position.z-=3;
+   ball.position.x=player.position.x;
+   score+=10;
+  }
+ }else if(mode===6){
+  if(ball){
+   if(ball.position.z>0){
+    score+=Math.max(5,Math.floor(30-Math.abs(ball.position.x-player.position.x)*5));
+    scene.remove(ball);objects=objects.filter(o=>o!==ball);
+    ball=null;
+    setTimeout(()=>{if(running&&mode===6)spawnBall()},900);
+   }else{
+    score+=2;
+   }
+  }
+ }else if(mode===7){
+  const x=Math.round(player.position.x/2)*2;
+  const z=Math.round((player.position.z-2)/2)*2;
+  box(1,1,1,0x34d9ff,x,.7,z);
+  score+=5;
+ }else if(mode===2){
+  spawnSpecial();
+ }else{
+  jumpV=.27;
+ }
+}
+
+function collision(a,b,dist=1.1){
+ return Math.abs(a.position.x-b.position.x)<dist &&
+        Math.abs(a.position.z-b.position.z)<dist;
+}
+
+function animate(){
+ if(!running)return;
+ requestAnimationFrame(animate);
+ frame++;
+
+ const fast=(mode===1||mode===9)?0.48:0.32;
+
+ if([0,1,4,8,9,10,11,13,14].includes(mode)){
+  if(frame%55===0)spawnObstacle();
+ }
+ if(mode===3||mode===12){
+  if(frame%45===0)spawnEnemy();
+ }
+ if(mode===5&&target){
+  target.position.x=Math.sin(frame*.025)*3;
+ }
+ if(mode===6&&ball){
+  ball.position.z+=.24;
+  if(ball.position.z>8){
+   scene.remove(ball);objects=objects.filter(o=>o!==ball);
+   ball=null;
+   setTimeout(()=>{if(running&&mode===6)spawnBall()},700);
+  }
+ }
+
+ player.position.x+=(lane*3-player.position.x)*.2;
+ if(mode!==5&&mode!==6&&mode!==7)player.position.z=3;
+
+ if(jumpV!==0||jumpY>0){
+  jumpY+=jumpV;jumpV-=.018;
+  if(jumpY<0){jumpY=0;jumpV=0}
+  player.position.y=.65+jumpY;
+ }
+
+ if(mode===2){
+  if(frame%18===0){
+   for(let i=snake.length-1;i>0;i--)
+    snake[i].position.copy(snake[i-1].position);
+   snake[0].position.x=player.position.x;
+   snake[0].position.z=player.position.z;
+   if(objects.length){
+    const food=objects.find(o=>o.userData.type==="food");
+    if(food&&collision(snake[0],food,1.2)){
+     score+=10;scene.remove(food);
+     objects=objects.filter(o=>o!==food);
+     spawnSpecial();
+    }
+   }
+  }
+ }
+
+ for(let i=objects.length-1;i>=0;i--){
+  const o=objects[i];
+  if(o.userData.type==="obstacle"||o.userData.type==="enemy"){
+   o.position.z+=mode===9?.5:fast;
+   o.rotation.y+=.01;
+   if(collision(player,o,.9)&&player.position.y<1.5){
+    finish();return;
+   }
+   if(o.position.z>12){
+    scene.remove(o);objects.splice(i,1);score++;
+   }
+  }else if(o.userData.type==="food"){
+   o.rotation.y+=.06;
+  }else if(o.userData.type==="football"){
+   o.position.z-=.2;
+   if(o.position.z<-25){
+    scene.remove(o);objects.splice(i,1);ball=null;
+   }
+  }
+ }
+
+ for(let i=bullets.length-1;i>=0;i--){
+  const b=bullets[i];b.position.z-=.8;
+  for(let j=objects.length-1;j>=0;j--){
+   const e=objects[j];
+   if(e.userData.type==="enemy"&&collision(b,e,1.2)){
+    scene.remove(e);objects.splice(j,1);
+    scene.remove(b);bullets.splice(i,1);
+    score+=10;break;
+   }
+  }
+  if(bullets[i]&&b.position.z<-35){
+   scene.remove(b);bullets.splice(i,1);
+  }
+ }
+
+ if(mode===5&&ball&&target&&collision(ball,target,1.4)){
+  score+=20;scene.remove(ball);objects=objects.filter(o=>o!==ball);ball=null;
+ }
+ if(mode===5&&ball&&ball.position.z<-20){
+  scene.remove(ball);objects=objects.filter(o=>o!==ball);ball=null;
+ }
+
+ $("score").textContent=score;
+ camera.position.x+=(player.position.x*.25-camera.position.x)*.04;
+ if(mode!==5&&mode!==6&&mode!==7)camera.lookAt(player.position.x*.2,1,0);
+ renderer.render(scene,camera);
+}
+
+function finish(){
+ running=false;
+ $("status").textContent="GAME OVER";
+ $("hint").textContent="Game Over! Press RESTART to play again.";
+}
+
+function restart(){setup()}
+function home(){
+ running=false;
+ if(renderer){renderer.dispose();renderer=null}
+ area.innerHTML="";
+ $("screen").style.display="none";
+ $("menu").style.display="block";
+}
+
+$("left").addEventListener("pointerdown",()=>move(-1));
+$("right").addEventListener("pointerdown",()=>move(1));
+$("action").addEventListener("pointerdown",act);
+
+window.addEventListener("keydown",e=>{
+ if(e.key==="ArrowLeft"||e.key==="a")move(-1);
+ if(e.key==="ArrowRight"||e.key==="d")move(1);
+ if(e.key===" "||e.key==="ArrowUp")act();
+});
+
+window.addEventListener("resize",()=>{
+ if(renderer&&camera){
+  camera.aspect=area.clientWidth/area.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(area.clientWidth,area.clientHeight);
+ }
+});
+</script>
+</body>
+</html>
